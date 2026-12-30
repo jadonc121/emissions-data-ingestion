@@ -1,7 +1,7 @@
 [project]
-name = "causal-inference"
+name = "emissions-data-ingestion"
 version = "0.1.0"
-description = "Add your description here"
+description = "Pipelines that pull US state energy, weather, economic and emissions data from four public sources"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [

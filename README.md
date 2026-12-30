@@ -1,88 +1,85 @@
-# Causal Inference: The Impact of Policy on Climate Change
+# Emissions Data Ingestion
 
-A two-part project that builds modular, reusable data pipelines and then applies causal inference models to a real policy question: **What effect did the Regional Greenhouse Gas Initiative (RGGI), a regional cap on power-sector CO2 emissions that began on January 1, 2009, have on state-level emissions?**
+Python pipelines that pull US state-level emissions, energy, weather, and economic data from four public sources. Each source works differently: a client library, two REST APIs, and a folder of text files that has to be searched and parsed.
 
-## Why this project
-Policy effects can't be seen by comparing "before" and "after", because emissions also move with weather, the economy, and energy markets. This project builds the data foundation and the models to separate a policy's effect from everything else that changed at the same time, and to show the methods I use in applied experimentation and measurement work.
-
-## The plan
-
-**Part 1: Data ingestion** *(complete)*
-Connect to four public data sources and retrieve the raw data needed for a state-by-month panel.
-
-**Part 2: Causal models** *(planned)*
-Estimate the effect of RGGI on monthly state CO2 emissions with at least two methods, and compare them.
-
-### Status
-- [x] FRED economic series pipeline (all 50 states)
-- [x] NOAA heating and cooling degree-day pipeline (1997 onward)
-- [x] EIA energy data pipeline
-- [x] EPA CAMPD emissions pipeline (the outcome variable)
-- [ ] Unit tests
-- [ ] Model 1: synthetic control (donor pool reweighted with entropy balancing)
-- [ ] Model 2: difference-in-differences
-- [ ] Possible extensions: matching, synthetic difference-in-differences (SDID)
+> **Status:** all four pipelines work. Unit tests and a joined state-by-month table are next.
 
 ## Data sources
-| Source | Access | What it provides | Role | Status |
-|---|---|---|---|---|
-| EPA Clean Air Markets Program Data (CAMPD) | API | Emissions from power plants | Outcome: monthly state CO2 | Done |
-| EIA | API | Electricity generation and fuel mix | Covariates | Done |
-| NOAA Climate Prediction Center | File download and parsing | Monthly heating and cooling degree days by state | Covariates (weather) | Done |
-| FRED (St. Louis Fed) | API | Unemployment rate, building permits, exports by state | Covariates (economy) | Done |
-
-Other pollutants are deliberately excluded as covariates to avoid post-treatment bias.
-
-## Models
-The models answer the same question in different ways, so I can compare their estimates and check how sensitive the conclusion is to the method.
-
-**Synthetic control (SCM).** For each treated state, the model builds a stand-in that never experienced the policy. In the pre-period (before January 2009), it reweights a donor pool of untreated states so that their weighted trajectory tracks the treated state's emissions and covariates as closely as possible. The weights are found with entropy balancing, a nonlinear optimization program that finds the optimal set of weights that satisfy the balance conditions. The weighted donor series is then forecast forward as a counterfactual: what emissions would have been without RGGI. The gap between the treated state's actual emissions and that counterfactual after 2009 is the estimated effect.
-
-**Difference-in-differences (DiD).** DiD compares the change in emissions over time in the treated states (before vs. after RGGI) with the change over the same period in comparable untreated states. Subtracting the control group's change strips out shared influences such as weather, the economy, and national energy trends, leaving the change attributable to the policy. Its key assumption is *parallel trends*: without the policy, treated and control states would have moved in parallel. Checking that assumption in the pre-period is part of the analysis.
-
-**Possible extensions:** matching models, and synthetic difference-in-differences (SDID).
+| Source | How it is accessed | What it provides | Module |
+|---|---|---|---|
+| [EPA Clean Air Markets Program Data](https://www.epa.gov/power-sector/cam-api-portal) (CAMPD) | REST API | Monthly power plant emissions by state, 1995 onward | `campd_api_ingestion.py` |
+| [EIA Open Data](https://www.eia.gov/opendata/) | REST API, 5,000 rows per request | Natural gas prices, electricity generation | `eia_api_ingestion.py` |
+| [NOAA Climate Prediction Center](https://ftp.cpc.ncep.noaa.gov/htdocs/products/analysis_monitoring/cdus/degree_days/archives/) | Text files, found by testing URLs and parsed with regular expressions | Monthly heating and cooling degree days by state, 1997 onward | `noaa_file_ingestion.py` |
+| [FRED](https://fred.stlouisfed.org/) (St. Louis Fed) | Python client, one series per state and measure | Unemployment rate, building permits, goods exports | `fred_api_ingestion.py` |
 
 ## Design choices
-- **Raw first.** Ingestion functions return only the relevant columns and deliberately do not clean the data. Cleaning, null checks, de-duplication, and joins happen downstream, within each model's own project phase, so the raw pull is always reproducible and every cleaning decision is visible.
-- **Modular, importable code.** Each source has its own ingestion module with a clear entry point (`run_*_pipeline`), shared helpers, and a constants file.
-- **Fast data collection.** Requests run in parallel thread pools with rate limiting and optional progress bars, and the NOAA pipeline probes each candidate URL first, since file names changed over the years.
-- **Documented.** Every function has a docstring that covers arguments, returns, and errors.
-- **Reproducible environment.** Python 3.13 managed with `uv` and a locked `pyproject.toml`, with a local Spark session for the larger transformations.
-- **No data in git.** Downloaded files go to `data/raw/` and are git-ignored; run the pipelines to regenerate them.
+- **Raw first.** The pipelines keep the data close to how the source provides it. Cleaning and joining belong in a later step, so every pull can be reproduced and every cleaning decision is visible.
+- **One module per source.** Each has a single entry point (`run_*_pipeline`). Shared helpers and constants live in one place.
+- **Parallel where it helps.** FRED and NOAA need hundreds of small requests, so they run in thread pools, with a pause between FRED requests to respect its rate limit. EIA and EPA return many rows per request, so they don't need it.
+- **Handles messy sources.** NOAA file names changed over the years, so the pipeline builds the likely URLs, checks which ones exist, and handles the known exceptions.
+- **Batches large pulls.** The EIA pipeline reads the total row count first, then splits the pull to stay under the API's limit.
+- **Reproducible environment.** Python 3.13 managed with `uv` and a lock file. Notebook outputs are stripped on commit.
+- **No data in git.** Files are written to `data/raw/`, which is git-ignored. Run the pipelines to recreate them.
 
 ## Repository layout
 ```
 src/
-├── config/          constants (states, months)
-├── ingestion/       one module per data source + shared helpers
-├── models/
-│   └── synthetic_control/   (planned)
-└── utils/
-    ├── spark_utils/ local Spark session setup
-    └── scm_utils/   model helpers (planned)
-data/raw, data/processed      generated data (git-ignored)
-notebooks/examples            example notebook that runs the ingestion pipelines
-tests/unit                    unit tests (planned)
+├── config/              constants (states, months)
+├── ingestion/           one module per data source + shared helper
+└── utils/spark_utils/   local Spark session setup
+data/raw/                pipeline output (git-ignored)
+notebooks/examples/      notebook that runs all four pipelines
+tests/unit/              unit tests (planned)
 ```
 
 ## Getting started
+You need [uv](https://docs.astral.sh/uv/), plus Java 17 or later for the NOAA pipeline, which uses Spark.
+
 ```bash
-git clone https://github.com/jadonc121/causal-inference.git
-cd causal-inference
+git clone https://github.com/jadonc121/emissions-data-ingestion.git
+cd emissions-data-ingestion
 uv sync
 ```
-The FRED, EIA, and EPA CAMPD APIs each need a free API key; keep them in a local `.env` file (git-ignored), never in the code. Then call the pipeline for the source you want from a notebook or script, for example the NOAA pipeline:
 
-```python
-from src.utils.spark_utils.spark_session import get_spark_session
-from src.ingestion.noaa_file_ingestion import run_noaa_ingestion_pipeline
+FRED, EIA, and EPA each need a free API key. Put them in a `.env` file in the repo root (git-ignored):
 
-spark = get_spark_session()
-run_noaa_ingestion_pipeline(spark, file_path="data/raw/", dds_list=None, start_year=1997, end_year=2024)
+```
+FRED_API_KEY=...
+EIA_API_KEY=...
+CAM_API_KEY=...
 ```
 
-## Skills demonstrated
-Causal inference (synthetic control, difference-in-differences), API integration, data pipelines, parallel I/O, PySpark, pandas, Python packaging (`uv`, `pyproject.toml`), documentation, project structure.
+The [example notebook](notebooks/examples/run_data_ingestion_pipelines.ipynb) runs every pipeline. To run one from a script:
+
+```python
+import os
+from dotenv import load_dotenv
+from src.ingestion.campd_api_ingestion import run_campd_pipeline
+
+load_dotenv()
+
+emissions = run_campd_pipeline(
+    api_key=os.getenv("CAM_API_KEY"),
+    route_path="emissions/apportioned/monthly/by-state/",
+    years=[2022, 2023],
+    states=["CO", "NY"],
+)
+```
+
+## Known issue
+The example notebook's electricity generation pull covers commercial-sector generators only (EIA sector 96), so its totals are too low. It will be switched to all sectors.
 
 ## Next steps
-Add unit tests, then fit and compare the models.
+- [ ] Unit tests
+- [ ] Correct the electricity generation pull
+- [ ] Shared request handling with timeouts
+- [ ] One joined table by state, year, and month
+
+## Other branches
+| Branch | Contents |
+|---|---|
+| [`eia-refactor`](https://github.com/jadonc121/emissions-data-ingestion/tree/eia-refactor) | An earlier, larger version of the EIA pipeline that can also explore the EIA catalog. `main` has the simpler version. |
+| [`rggi-model-scoping`](https://github.com/jadonc121/emissions-data-ingestion/tree/rggi-model-scoping) | Exploratory modeling that used this data. Not maintained. |
+
+## Skills demonstrated
+API integration, data pipelines, web file parsing, parallel requests, pandas, PySpark, Python packaging (`uv`, `pyproject.toml`), documentation.

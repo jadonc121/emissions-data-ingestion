@@ -28,7 +28,7 @@ def _patch_dataframe_display(row_limit: int = 100):
         # Ignores if not in a Jupyter notebook.
         pass
 
-def get_spark_session(app_name: str = "causal_inference_project") -> SparkSession:
+def get_spark_session(app_name: str = "emissions_data_ingestion") -> SparkSession:
     """
     Initializes and returns a local SparkSession. 
 
